@@ -57,10 +57,12 @@ the same service and user.
 This crate has no features of its own: all of its features are simply passed
 on to the [secret-service crate](https://crates.io/crates/secret-service)
 that it uses to communicate with Secret Service. (See the
-[docs for that crate](https://docs.rs/docs/zbus-secret-service) for details.)
-You must enable exactly one of the four (mutually-exclusive) features
-in order to declare which async runtime you are using and
-which cryptography utilities you want to use.
+[docs for that crate](https://docs.rs/secret-service) for details.)
+You must enable one of the two cryptography features, `crypto-rust` or
+`crypto-openssl`. The runtime features `rt-default` (on by default) and
+`rt-tokio` map to the `default-rt` and `tokio` features of `zbus`; you only
+need `rt-tokio` if you want this crate's blocking calls to run on your
+existing `tokio` executor.
 
 ## Headless usage
 

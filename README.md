@@ -10,7 +10,11 @@ To use this credential store provider, you must take a dependency on the [keyrin
 
 ## Features
 
-The features of this crate mirror those of the [secret-service crate](https://crates.io/crates/secret-service).  If your application does not use an asynchronous runtime, then you should only enable one of the two features which specify the cryptographic backend the Secret Service will use (`crypto-rust` or `crypto-openssl`). If your application uses an asynchronous runtime, you should instead enable one of the four features that specify both which runtime you are using and which cryptographic backend to use (`rt-tokio-crypto-rust`, `rt-tokio-crypto-openssl`, `rt-async-std-crypto-rust`, or `rt-async-std-crypto-openssl`).
+The features of this crate mirror those of the [secret-service crate](https://crates.io/crates/secret-service). Enable one of the two features which specify the cryptographic backend the Secret Service will use (`crypto-rust` or `crypto-openssl`). The runtime features `rt-default` (a default feature) and `rt-tokio` map to the `default-rt` and `tokio` features of `zbus`. You only need `rt-tokio` if you want this crate's blocking calls to run on your existing `tokio` executor.
+
+### Migration from version 1
+
+Version 2 is built on `secret-service` 6 and `zbus` 6, and requires Rust 1.89. The four combined runtime-and-crypto features are gone: replace `rt-async-io-crypto-rust` and `rt-tokio-crypto-rust` with `crypto-rust`, and the `-openssl` ones with `crypto-openssl`. Add `rt-tokio` only if you want blocking calls on your `tokio` executor. `errors::decode_error` and `errors::platform_failure` now take a `secret-service` 6 error.
 
 # Changelog
 
