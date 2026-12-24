@@ -8,10 +8,12 @@ to the Secret Service. Each store holds the singleton used by its creds.
 */
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
+use futures_util::{FutureExt, StreamExt};
 use secret_service::{EncryptionType, blocking::Item, blocking::SecretService};
-use zbus::OwnedObjectPath;
+use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
+use zbus::{Connection, OwnedObjectPath};
 
 use crate::errors::{decode_error, platform_failure};
 use keyring_core::{Error, Result};
@@ -23,24 +25,66 @@ pub(crate) const TEXT: &str = "text/plain";
 pub(crate) const BINARY: &str = "application/octet-stream";
 
 pub(crate) struct Service<'a> {
-    ss: Mutex<SecretService<'a>>,
+    connection: Connection,
+    session: Mutex<Session<'a>>,
 }
 
-impl Service<'_> {
+struct Session<'a> {
+    ss: SecretService<'a>,
+    changes: NameOwnerChangedStream,
+    stale: bool,
+}
+
+impl<'a> Service<'a> {
     pub(crate) fn new() -> Result<Self> {
-        Ok(Self {
-            ss: Mutex::new(SecretService::connect(EncryptionType::Dh).map_err(platform_failure)?),
+        let (connection, changes) = zbus::block_on(async {
+            let connection = Connection::session().await?;
+            let changes = DBusProxy::new(&connection)
+                .await?
+                .receive_name_owner_changed_with_args(&[(0, "org.freedesktop.secrets")])
+                .await?;
+            Ok::<_, zbus::Error>((connection, changes))
         })
+        .map_err(|e| platform_failure(e.into()))?;
+        let ss = Self::open_session(&connection)?;
+        Ok(Self {
+            connection,
+            session: Mutex::new(Session {
+                ss,
+                changes,
+                stale: false,
+            }),
+        })
+    }
+
+    fn open_session(connection: &Connection) -> Result<SecretService<'a>> {
+        SecretService::connect_with_existing(EncryptionType::Dh, connection.clone())
+            .map_err(platform_failure)
+    }
+
+    fn session(&self) -> Result<MutexGuard<'_, Session<'a>>> {
+        let mut session = self
+            .session
+            .lock()
+            .expect("Mutex failure in credential store: please report a bug");
+        // Opening a session can itself activate the service.
+        while let Some(Some(change)) = session.changes.next().now_or_never() {
+            if change.args().is_ok_and(|args| args.old_owner().is_some()) {
+                session.stale = true;
+            }
+        }
+        if session.stale {
+            session.ss = Self::open_session(&self.connection)?;
+            session.stale = false;
+        }
+        Ok(session)
     }
 
     pub(crate) fn find_matching_items(
         &self,
         attributes: &HashMap<&str, &str>,
     ) -> Result<Vec<OwnedObjectPath>> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let search = ss.search_items(attributes.clone()).map_err(decode_error)?;
         if !search.locked.is_empty() {
             let item_refs: Vec<&Item> = search.locked.iter().collect();
@@ -63,13 +107,10 @@ impl Service<'_> {
         secret: &[u8],
         content_type: &str,
     ) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
-        let collection = match util::get_collection(&ss, collection) {
+        let ss = &self.session()?.ss;
+        let collection = match util::get_collection(ss, collection) {
             Ok(c) => c,
-            Err(Error::NoEntry) => util::create_collection(&ss, collection)?,
+            Err(Error::NoEntry) => util::create_collection(ss, collection)?,
             Err(e) => return Err(e),
         };
         collection
@@ -85,16 +126,13 @@ impl Service<'_> {
     }
 
     pub(crate) fn delete_collection(&self, collection: &str) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         if collection.eq("default") {
             return Err(Error::NotSupportedByStore(
                 "You cannot delete the default collection".to_string(),
             ));
         }
-        match util::get_collection(&ss, collection) {
+        match util::get_collection(ss, collection) {
             Ok(c) => c.delete().map_err(decode_error),
             Err(e) => Err(e),
         }
@@ -102,10 +140,7 @@ impl Service<'_> {
 
     /// Given an item's path, ensure it exists and is unlocked
     pub(crate) fn ensure_unlocked(&self, path: &OwnedObjectPath) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         item.ensure_unlocked().map_err(decode_error)
     }
@@ -117,20 +152,14 @@ impl Service<'_> {
         secret: &[u8],
         content_type: &str,
     ) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         item.set_secret(secret, content_type).map_err(decode_error)
     }
 
     /// Given an existing item's path, retrieve the content type of its secret.
     pub(crate) fn get_content_type(&self, path: &OwnedObjectPath) -> Result<String> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         item.get_secret_content_type().map_err(decode_error)
     }
@@ -142,10 +171,7 @@ impl Service<'_> {
         path: &OwnedObjectPath,
         content_type: &str,
     ) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         let secret = item.get_secret().map_err(decode_error)?;
         item.set_secret(&secret, content_type).map_err(decode_error)
@@ -153,10 +179,7 @@ impl Service<'_> {
 
     /// Given an existing item's path, retrieve its secret.
     pub(crate) fn get_secret(&self, path: &OwnedObjectPath) -> Result<Vec<u8>> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         let secret = item.get_secret().map_err(decode_error)?;
         Ok(secret)
@@ -164,10 +187,7 @@ impl Service<'_> {
 
     /// Given an existing item's path, retrieve its attributes.
     pub(crate) fn get_attributes(&self, path: &OwnedObjectPath) -> Result<HashMap<String, String>> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         let attributes = item.get_attributes().map_err(decode_error)?;
         Ok(attributes)
@@ -179,10 +199,7 @@ impl Service<'_> {
         path: &OwnedObjectPath,
         attributes: &HashMap<&str, &str>,
     ) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         let existing = item.get_attributes().map_err(decode_error)?;
         let mut updated: HashMap<&str, &str> = HashMap::new();
@@ -198,20 +215,14 @@ impl Service<'_> {
 
     // Given an existing item's path, delete it.
     pub(crate) fn delete(&self, path: &OwnedObjectPath) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         item.delete().map_err(decode_error)
     }
 
     // Given an existing item's path, return its label.
     pub(crate) fn get_label(&self, path: &OwnedObjectPath) -> Result<String> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         let label = item.get_label().map_err(decode_error)?;
         Ok(label)
@@ -219,10 +230,7 @@ impl Service<'_> {
 
     // Given an existing item's path, set its label.
     pub(crate) fn set_label(&self, path: &OwnedObjectPath, label: &str) -> Result<()> {
-        let ss = self
-            .ss
-            .lock()
-            .expect("Mutex failure in credential store: please report a bug");
+        let ss = &self.session()?.ss;
         let item = ss.get_item_by_path(path.clone()).map_err(decode_error)?;
         item.set_label(label).map_err(decode_error)
     }
