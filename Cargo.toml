@@ -20,6 +20,7 @@ rt-default = ["secret-service/rt-default"]
 rt-tokio = ["secret-service/rt-tokio"]
 
 [dependencies]
+futures-util = "0.3"
 keyring-core = "1"
 secret-service = { version = "6", default-features = false }
 zbus = { version = "6", default-features = false }
