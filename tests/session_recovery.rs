@@ -1,4 +1,3 @@
-//! Requires dbus-run-session, gdbus and gnome-keyring-daemon.
 #![cfg(target_os = "linux")]
 
 use std::io::Write;
@@ -63,6 +62,7 @@ fn check_recovery() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+#[ignore = "Requires dbus-run-session, gdbus and gnome-keyring-daemon"]
 fn session_recovery() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(home) = env::var_os("KEYRING_TEST_HOME") {
         assert_eq!(env::var_os("XDG_RUNTIME_DIR"), Some(home));
@@ -77,7 +77,7 @@ fn session_recovery() -> Result<(), Box<dyn std::error::Error>> {
     let status = Command::new("dbus-run-session")
         .args(["--config-file=tests/session.conf", "--"])
         .arg(exe)
-        .arg("--nocapture")
+        .args(["--ignored", "--nocapture"])
         .stdout(Stdio::null())
         .env_clear()
         .env("PATH", path)
