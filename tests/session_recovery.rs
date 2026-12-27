@@ -38,8 +38,19 @@ fn start_keyring() -> io::Result<Keyring> {
     Ok(daemon)
 }
 
+fn assert_service_unavailable() {
+    let err = Store::new().expect_err("Secret Service should not be running yet");
+    if let keyring_core::Error::PlatformFailure(cause) = &err
+        && let Some(secret_service::Error::Zbus(zbus::Error::FDO(fdo))) = cause.downcast_ref()
+        && matches!(fdo.as_ref(), zbus::fdo::Error::ServiceUnknown(_))
+    {
+        return;
+    }
+    panic!("expected ServiceUnknown, got {err:?}");
+}
+
 fn check_recovery() -> Result<(), Box<dyn std::error::Error>> {
-    assert!(Store::new().is_err());
+    assert_service_unavailable();
     let first = start_keyring()?;
     let entry = Store::new()?.build("session-recovery", "user", None)?;
     entry.set_secret(b"test")?;
