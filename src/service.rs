@@ -25,11 +25,11 @@ pub(crate) const TEXT: &str = "text/plain";
 pub(crate) const BINARY: &str = "application/octet-stream";
 
 pub(crate) struct Service<'a> {
-    connection: Connection,
     session: Mutex<Session<'a>>,
 }
 
 struct Session<'a> {
+    connection: Connection,
     ss: SecretService<'a>,
     changes: NameOwnerChangedStream,
     stale: bool,
@@ -48,8 +48,8 @@ impl<'a> Service<'a> {
         .map_err(|e| platform_failure(e.into()))?;
         let ss = Self::open_session(&connection)?;
         Ok(Self {
-            connection,
             session: Mutex::new(Session {
+                connection,
                 ss,
                 changes,
                 stale: false,
@@ -74,7 +74,7 @@ impl<'a> Service<'a> {
             }
         }
         if session.stale {
-            session.ss = Self::open_session(&self.connection)?;
+            session.ss = Self::open_session(&session.connection)?;
             session.stale = false;
         }
         Ok(session)
