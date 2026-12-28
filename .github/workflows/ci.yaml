@@ -51,8 +51,8 @@ jobs:
       - name: Clippy check
         run: cargo clippy --features=${{ matrix.features }} --no-deps --all-targets -- -D warnings
 
-      - name: Install gnome-keyring
-        run: sudo apt-get install -y gnome-keyring
+      - name: Install test dependencies
+        run: sudo apt-get install -y dbus-daemon gnome-keyring libglib2.0-bin
 
       - name: Start gnome-keyring
         # run gnome-keyring with 'foobar' as the password for the login keyring
@@ -62,6 +62,9 @@ jobs:
 
       - name: Build and Test
         run: cargo test --features=${{ matrix.features }} --verbose
+
+      - name: Test Secret Service session recovery
+        run: cargo test --features=${{ matrix.features }} --test session_recovery -- --ignored
 
       - name: Build examples
         run: cargo build --features=${{ matrix.features }} --examples --verbose
