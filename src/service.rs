@@ -37,7 +37,7 @@ struct Session<'a> {
 
 impl<'a> Service<'a> {
     pub(crate) fn new() -> Result<Self> {
-        let (connection, changes) = zbus::block_on(async {
+        let (connection, changes) = zruntime::block_on(async {
             let connection = Connection::session().await?;
             let changes = DBusProxy::new(&connection)
                 .await?
