@@ -24,6 +24,7 @@ futures-util = "0.3"
 keyring-core = "1"
 secret-service = { version = "6", default-features = false }
 zbus = { version = "6", default-features = false }
+zruntime = { version = "0.2", features = ["helper"] }
 
 [dev-dependencies]
 fastrand = "2"
