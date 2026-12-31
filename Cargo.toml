@@ -9,7 +9,7 @@ rust-version = "1.89"
 exclude = [".github/"]
 readme = "README.md"
 name = "zbus-secret-service-keyring-store"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 
 [features]
